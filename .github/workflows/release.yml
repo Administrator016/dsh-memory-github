@@ -1,0 +1,44 @@
+name: release
+
+# 给最新的 tag 建 GitHub Release（幂等：已存在就跳过）。
+# 触发方式：往 main 推提交（比如改 README）时自动补建，或手动 workflow_dispatch。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Create GitHub Release for the latest tag (if missing)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$(git describe --tags --abbrev=0)"
+          echo "latest tag: $tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release $tag already exists, skip"
+            exit 0
+          fi
+          ver="${tag#v}"
+          awk -v ver="$ver" '
+            $0 ~ "^## " ver {flag=1; next}
+            /^## / && flag {exit}
+            flag {print}
+          ' CHANGELOG.md > /tmp/notes.md || true
+          if [ ! -s /tmp/notes.md ]; then
+            echo "详见 [CHANGELOG.md](CHANGELOG.md)。" > /tmp/notes.md
+          fi
+          printf '\n安装：`dsh plugin --profile desktop add dsh-memory-github@%s`\n' "$ver" >> /tmp/notes.md
+          gh release create "$tag" --title "$tag" --notes-file /tmp/notes.md --verify-tag
+          echo "release $tag created"
